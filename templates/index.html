@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Smart Grid IDS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+    body {
+        margin: 0;
+        font-family: "Segoe UI", sans-serif;
+        background: #eef2f7;
+        color: #1f2933;
+    }
+    header {
+        background: #cfe0f2;
+        text-align: center;
+        padding: 14px;
+        font-size: 1.6rem;
+        font-weight: bold;
+        border-bottom: 2px solid #94a3b8;
+    }
+
+    .kpis {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+        padding: 16px;
+    }
+
+    .kpi {
+        background: #ffffff;
+        border-radius: 10px;
+        padding: 14px;
+        text-align: center;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+    }
+
+    .kpi h3 { margin: 0; color: #334155; }
+    .kpi p { font-size: 2rem; margin: 6px 0 0; }
+
+    .status-bar {
+        margin: 0 16px 16px;
+        padding: 12px;
+        border-radius: 10px;
+        text-align: center;
+        font-size: 1.4rem;
+        font-weight: bold;
+        background: #3b82f6;
+        color: white;
+    }
+
+    .status-normal { background: #22c55e; }
+    .status-attack { background: #ef4444; }
+
+    .panel {
+        background: white;
+        margin: 16px;
+        padding: 14px;
+        border-radius: 10px;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+    }
+
+    .panel h2 {
+        margin-top: 0;
+        color: #1e40af;
+    }
+
+    img {
+        max-width: 100%;
+        border-radius: 8px;
+    }
+
+    .alerts {
+        font-size: 1rem;
+        line-height: 1.6;
+    }
+
+    @media (max-width: 768px) {
+        .kpis { grid-template-columns: 1fr; }
+    }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+</head>
+
+<body>
+
+<header>SMART GRID INTRUSION DETECTION DASHBOARD</header>
+
+<div class="kpis">
+    <div class="kpi">
+        <h3>Voltage (pu)</h3>
+        <p id="v">1.01</p>
+    </div>
+    <div class="kpi">
+        <h3>Frequency (Hz)</h3>
+        <p id="f">50.02</p>
+    </div>
+    <div class="kpi">
+        <h3>Power (MW)</h3>
+        <p id="p">5.2</p>
+    </div>
+</div>
+
+<div id="status" class="status-bar status-normal">
+    System Status: NORMAL
+</div>
+
+<div class="panel">
+  <h2>Live Grid Time-Series</h2>
+  <canvas id="gridChart"></canvas>
+</div>
+
+
+<div class="panel">
+    <h2>ROC curve</h2>
+    <img src="/roc.png">
+</div>
+
+
+<div class="panel alerts">
+    <h2>Alerts Panel</h2>
+    <p>- No anomaly detected</p>
+    <p>- Last scan: <span id="time"></span></p>
+</div>
+
+<script>
+let idx = 0;
+
+let t = [];
+let v = [];
+let p = [];
+let f = [];
+
+const ctx = document.getElementById("gridChart").getContext("2d");
+
+const chart = new Chart(ctx, {
+    type: "line",
+    data: {
+        labels: t,
+        datasets: [
+            {
+                label: "Voltage (pu)",
+                data: v,
+                borderColor: "#2563eb",
+                tension: 0.3
+            },
+            {
+                label: "Power (MW)",
+                data: p,
+                borderColor: "#16a34a",
+                tension: 0.3
+            },
+            {
+                label: "Frequency (Hz)",
+                data: f,
+                borderColor: "#dc2626",
+                tension: 0.3
+            }
+        ]
+    },
+    options: {
+        animation: false,
+        responsive: true,
+        scales: {
+            x: { title: { display: true, text: "Time" } },
+            y: { title: { display: true, text: "Value" } }
+        }
+    }
+});
+
+async function streamAndDetect(){
+    // -------- STREAM DATA --------
+    const streamRes = await fetch("/stream", {
+        method: "POST",
+        body: new URLSearchParams({idx: idx})
+    });
+    const d = await streamRes.json();
+
+    t.push(d.time);
+    v.push(d.Vmag);
+    p.push(d.P);
+    f.push(d.freq);
+
+    if(t.length > 50){
+        t.shift(); v.shift(); p.shift(); f.shift();
+    }
+
+    chart.update();
+
+    // -------- IDS DETECTION (SAME idx) --------
+    const detectRes = await fetch("/detect", {
+        method: "POST",
+        body: new URLSearchParams({idx: idx})
+    });
+    const res = await detectRes.json();
+
+    const bar = document.getElementById("status");
+    const alertBox = document.querySelector(".alerts");
+
+    if(res.label === "ATTACK"){
+        bar.innerText = "System Status: ATTACK";
+        bar.className = "status-bar status-attack";
+        alertBox.innerHTML = `
+            <h2>Alerts</h2>
+            <p>⚠ Intrusion detected</p>
+            <p>Attack probability: ${res.prob.toFixed(3)}</p>
+            <p>Threshold: ${res.thr.toFixed(3)}</p>
+        `;
+    } else {
+        bar.innerText = "System Status: NORMAL";
+        bar.className = "status-bar status-normal";
+        alertBox.innerHTML = `
+            <h2>Alerts</h2>
+            <p>No anomaly detected</p>
+        `;
+    }
+
+    idx = (idx + 1) % 300;   // stay in dataset bounds
+}
+
+setInterval(streamAndDetect, 1000);
+</script>
+
+
+
+</body>
+</html>
